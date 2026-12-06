@@ -1,0 +1,11 @@
+{
+  "name": "Syncify",
+  "description": "Cross-platform lip sync animation studio and Flutter mobile codebase with audio waveform visualization, Preston Blair & Rhubarb phonetic frame mapping, interactive mouth chart, and exposure sheet exports.",
+  "requestFramePermissions": [
+    "microphone",
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

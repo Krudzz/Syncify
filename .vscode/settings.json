@@ -1,0 +1,14 @@
+{
+  "editor.formatOnSave": true,
+  "typescript.tsdk": "node_modules/typescript/lib",
+  "dart.projectSearchPaths": [
+    "flutter_app"
+  ],
+  "dart.flutterSdkPaths": [],
+  "dart.openDevTools": "never",
+  "files.exclude": {
+    "**/.git": true,
+    "**/.DS_Store": true
+  },
+  "task.allowAutomaticTasks": "on"
+}

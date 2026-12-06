@@ -1,0 +1,43 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Antigravity: Start Lip Sync Studio (Auto-Install & Run)",
+      "type": "shell",
+      "command": "npm install --no-audit --no-fund && npm run dev",
+      "isBackground": true,
+      "problemMatcher": [],
+      "runOptions": {
+        "runOn": "folderOpen"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "Flutter: Pub Get & Run (flutter_app)",
+      "type": "shell",
+      "options": {
+        "cwd": "${workspaceFolder}/flutter_app"
+      },
+      "command": "flutter pub get && flutter run",
+      "problemMatcher": []
+    },
+    {
+      "label": "Flutter: Build Release APK (Syncify.apk)",
+      "type": "shell",
+      "options": {
+        "cwd": "${workspaceFolder}/flutter_app"
+      },
+      "command": "flutter build apk --release && cp build/app/outputs/flutter-apk/app-release.apk ./Syncify.apk",
+      "problemMatcher": []
+    },
+    {
+      "label": "Run Unit Tests (lipSyncEngine.test.ts)",
+      "type": "shell",
+      "command": "npx --yes tsx --test src/utils/lipSyncEngine.test.ts",
+      "problemMatcher": []
+    }
+  ]
+}
