@@ -5,6 +5,9 @@
       "label": "Antigravity: Start Lip Sync Studio (Auto-Install & Run)",
       "type": "shell",
       "command": "npm install --no-audit --no-fund && npm run dev",
+      "windows": {
+        "command": "npm install --no-audit --no-fund; if ($?) { npm run dev }"
+      },
       "isBackground": true,
       "problemMatcher": [],
       "runOptions": {
@@ -22,6 +25,9 @@
         "cwd": "${workspaceFolder}/flutter_app"
       },
       "command": "flutter pub get && flutter run",
+      "windows": {
+        "command": "flutter pub get; if ($?) { flutter run }"
+      },
       "problemMatcher": []
     },
     {
@@ -31,6 +37,9 @@
         "cwd": "${workspaceFolder}/flutter_app"
       },
       "command": "flutter build apk --release && cp build/app/outputs/flutter-apk/app-release.apk ./Syncify.apk",
+      "windows": {
+        "command": "flutter build apk --release; if ($?) { Copy-Item build/app/outputs/flutter-apk/app-release.apk ./Syncify.apk -Force }"
+      },
       "problemMatcher": []
     },
     {
