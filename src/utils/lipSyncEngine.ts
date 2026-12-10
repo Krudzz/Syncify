@@ -392,39 +392,54 @@ export function generateLipSyncTrack(params: {
       .split(/\s+/)
       .filter((w) => w.length > 0);
 
-    const tokens: { viseme: VisemeId; word?: string }[] = [];
-    tokens.push({ viseme: 'Rest', word: 'Silence' });
+    const speechTokens: { viseme: VisemeId; word?: string }[] = [];
 
     words.forEach((word) => {
       const visemes = wordToVisemeSequence(word, language);
       visemes.forEach((v, idx) => {
-        tokens.push({
+        speechTokens.push({
           viseme: v,
           word: idx === 0 ? `"${word}"` : undefined,
         });
       });
       if (/[,.;!?]$/.test(word)) {
-        tokens.push({ viseme: 'Rest', word: 'pause' });
+        speechTokens.push({ viseme: 'Rest', word: 'pause' });
       }
     });
-    tokens.push({ viseme: 'Rest', word: 'End' });
 
+    const frameAmps = Array.from({ length: totalFrames }, (_, f) => getAmpAtFrame(f));
+    const minAmp = Math.min(...frameAmps);
+    const maxAmp = Math.max(...frameAmps);
+    const speechThreshold =
+      maxAmp > 0.18 ? Math.max(0.12, minAmp + (maxAmp - minAmp) * 0.16) : 0.12;
+
+    const isActive = frameAmps.map((a) => a >= speechThreshold);
+    for (let f = 1; f < totalFrames - 1; f++) {
+      if (!isActive[f] && isActive[f - 1] && isActive[f + 1]) {
+        isActive[f] = true;
+      }
+    }
+
+    const activeIndices: number[] = [];
     for (let f = 0; f < totalFrames; f++) {
-      const amp = getAmpAtFrame(f);
-      if (amp < 0.12 && (f < 2 || f > totalFrames - 3)) {
+      if (isActive[f]) activeIndices.push(f);
+    }
+
+    let activeCursor = 0;
+    for (let f = 0; f < totalFrames; f++) {
+      const amp = frameAmps[f];
+      if (!isActive[f] || speechTokens.length === 0 || activeIndices.length === 0) {
         rawFrameVisemes.push({ viseme: 'Rest', amp });
         continue;
       }
       const tokenIdx = Math.min(
-        tokens.length - 1,
-        Math.floor((f / totalFrames) * tokens.length)
+        speechTokens.length - 1,
+        Math.floor((activeCursor / activeIndices.length) * speechTokens.length)
       );
-      const token = tokens[tokenIdx];
-      const resolvedViseme =
-        amp < 0.11 && token.viseme !== 'M/B/P' ? 'Rest' : token.viseme;
-
+      activeCursor++;
+      const token = speechTokens[tokenIdx];
       rawFrameVisemes.push({
-        viseme: resolvedViseme,
+        viseme: token.viseme,
         note: token.word,
         amp,
       });

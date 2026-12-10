@@ -66,6 +66,51 @@ export const RecordAnalyzeModal: React.FC<RecordAnalyzeModalProps> = ({
   const audioChunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const liveAudioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+
+  const extractWaveformFromBlob = async (
+    blob: Blob
+  ): Promise<{ waveform: number[]; durationSec: number } | null> => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return null;
+      const ctx = new AudioCtx();
+      const arrayBuf = await blob.arrayBuffer();
+      const audioBuf = await ctx.decodeAudioData(arrayBuf);
+      await ctx.close().catch(() => {});
+
+      const channel = audioBuf.getChannelData(0);
+      const duration = Math.max(0.5, Number(audioBuf.duration.toFixed(2)));
+      const bucketCount = Math.max(16, Math.min(240, Math.round(duration * 24)));
+      const samplesPerBucket = Math.max(1, Math.floor(channel.length / bucketCount));
+
+      const rawRms: number[] = [];
+      let peakRms = 0;
+      for (let b = 0; b < bucketCount; b++) {
+        const start = b * samplesPerBucket;
+        const end = Math.min(channel.length, start + samplesPerBucket);
+        let sumSq = 0;
+        for (let i = start; i < end; i++) {
+          sumSq += channel[i] * channel[i];
+        }
+        const rms = Math.sqrt(sumSq / Math.max(1, end - start));
+        rawRms.push(rms);
+        if (rms > peakRms) peakRms = rms;
+      }
+
+      const normFloor = Math.max(peakRms, 0.015);
+      const normalized = rawRms.map((rms) => {
+        const scaled = rms / normFloor;
+        return Number(Math.max(0.02, Math.min(0.98, scaled)).toFixed(2));
+      });
+      return { waveform: normalized, durationSec: duration };
+    } catch {
+      return null;
+    }
+  };
 
   useEffect(() => {
     setFps(defaultFps);
@@ -76,6 +121,10 @@ export const RecordAnalyzeModal: React.FC<RecordAnalyzeModalProps> = ({
       if (timerRef.current) window.clearInterval(timerRef.current);
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         mediaRecorderRef.current.stop();
+      }
+      if (liveAudioCtxRef.current) {
+        liveAudioCtxRef.current.close().catch(() => {});
+        liveAudioCtxRef.current = null;
       }
     };
   }, []);
@@ -93,8 +142,13 @@ export const RecordAnalyzeModal: React.FC<RecordAnalyzeModalProps> = ({
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         mediaRecorderRef.current.stop();
       }
+      if (liveAudioCtxRef.current) {
+        liveAudioCtxRef.current.close().catch(() => {});
+        liveAudioCtxRef.current = null;
+        analyserRef.current = null;
+      }
       setIsRecording(false);
-      const finalDur = Math.max(1.5, Number(recordingSec.toFixed(1)));
+      const finalDur = Math.max(0.5, Number(recordingSec.toFixed(2)));
       setDurationSec(finalDur);
       return;
     }
@@ -107,15 +161,41 @@ export const RecordAnalyzeModal: React.FC<RecordAnalyzeModalProps> = ({
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         setPermissionState('granted');
+
+        try {
+          const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+          if (AudioCtx) {
+            const ctx = new AudioCtx();
+            const src = ctx.createMediaStreamSource(stream);
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 256;
+            src.connect(analyser);
+            liveAudioCtxRef.current = ctx;
+            analyserRef.current = analyser;
+          }
+        } catch {
+          analyserRef.current = null;
+        }
+
         const recorder = new MediaRecorder(stream);
         audioChunksRef.current = [];
         recorder.ondataavailable = (e) => {
           if (e.data.size > 0) audioChunksRef.current.push(e.data);
         };
-        recorder.onstop = () => {
-          const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        recorder.onstop = async () => {
+          const blob = new Blob(audioChunksRef.current, {
+            type: recorder.mimeType || 'audio/webm',
+          });
           setAudioDataUrl(URL.createObjectURL(blob));
           stream.getTracks().forEach((t) => t.stop());
+
+          const extracted = await extractWaveformFromBlob(blob);
+          if (extracted) {
+            setWaveform(extracted.waveform);
+            setDurationSec(extracted.durationSec);
+          }
         };
         recorder.start();
         mediaRecorderRef.current = recorder;
@@ -129,8 +209,19 @@ export const RecordAnalyzeModal: React.FC<RecordAnalyzeModalProps> = ({
     timerRef.current = window.setInterval(() => {
       setRecordingSec((prev) => {
         const next = Number((prev + 0.1).toFixed(1));
-        const simulatedDb = -42 + Math.sin(next * 5.2) * 18 + Math.cos(next * 11.3) * 15;
-        const norm = dbfsToNormalizedLevel(simulatedDb);
+        let norm = 0.05;
+        if (analyserRef.current) {
+          const data = new Uint8Array(analyserRef.current.fftSize);
+          analyserRef.current.getByteTimeDomainData(data);
+          let sumSq = 0;
+          for (let i = 0; i < data.length; i++) {
+            const v = (data[i] - 128) / 128;
+            sumSq += v * v;
+          }
+          const rms = Math.sqrt(sumSq / data.length);
+          const db = rms > 0.0001 ? 20 * Math.log10(rms) : -60;
+          norm = dbfsToNormalizedLevel(db);
+        }
         liveAmps.push(norm);
         setWaveform([...liveAmps.slice(-36)]);
         return next;
@@ -149,11 +240,19 @@ export const RecordAnalyzeModal: React.FC<RecordAnalyzeModalProps> = ({
     );
   };
 
-  const processAudioFile = (file: File) => {
+  const processAudioFile = async (file: File) => {
     setFileName(file.name);
     setSessionName(file.name.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' '));
     const url = URL.createObjectURL(file);
     setAudioDataUrl(url);
+    setPermissionMessage(null);
+
+    const extracted = await extractWaveformFromBlob(file);
+    if (extracted) {
+      setWaveform(extracted.waveform);
+      setDurationSec(extracted.durationSec);
+      return;
+    }
 
     const generated: number[] = [];
     for (let i = 0; i < 32; i++) {
@@ -162,7 +261,6 @@ export const RecordAnalyzeModal: React.FC<RecordAnalyzeModalProps> = ({
     }
     setWaveform(generated);
     setDurationSec(3.8);
-    setPermissionMessage(null);
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
