@@ -14,6 +14,8 @@ import {
   Trash2,
   Upload,
   GripHorizontal,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   CharacterPreset,
@@ -54,7 +56,9 @@ export const LipSyncPlayerWorkspace: React.FC<LipSyncPlayerWorkspaceProps> = ({
   const [draggedViseme, setDraggedViseme] = useState<VisemeId | null>(null);
   const [dropTargetFrame, setDropTargetFrame] = useState<number | null>(null);
   const [isScrubbingTimeline, setIsScrubbingTimeline] = useState<boolean>(false);
+  const [synthCueEnabled, setSynthCueEnabled] = useState<boolean>(false);
 
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
   const customImgInputRef = useRef<HTMLInputElement | null>(null);
@@ -65,10 +69,15 @@ export const LipSyncPlayerWorkspace: React.FC<LipSyncPlayerWorkspaceProps> = ({
 
   useEffect(() => {
     setIsPlaying(false);
-    setCurrentTimeSec(Math.min(0.75, session.durationSec));
+    const initialTime = session.audioDataUrl ? 0 : Math.min(0.75, session.durationSec);
+    setCurrentTimeSec(initialTime);
     setLoopStartSec(0);
     setLoopEndSec(session.durationSec);
-  }, [session.id, session.durationSec]);
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = initialTime;
+    }
+  }, [session.id, session.durationSec, session.audioDataUrl]);
 
   const currentFrame = timeToFrame(currentTimeSec, session.fps);
   const totalFrames = Math.max(1, timeToFrame(session.durationSec, session.fps));
@@ -99,6 +108,9 @@ export const LipSyncPlayerWorkspace: React.FC<LipSyncPlayerWorkspaceProps> = ({
 
         if (next >= maxEnd) {
           if (loopEnabled) {
+            if (audioRef.current) {
+              audioRef.current.currentTime = loopStartSec;
+            }
             return loopStartSec;
           }
           setIsPlaying(false);
@@ -118,12 +130,37 @@ export const LipSyncPlayerWorkspace: React.FC<LipSyncPlayerWorkspaceProps> = ({
   }, [isPlaying, playbackSpeed, loopEnabled, loopStartSec, loopEndSec, session.durationSec]);
 
   useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !session.audioDataUrl) return;
+
+    audio.playbackRate = playbackSpeed;
+    if (isPlaying) {
+      if (Math.abs(audio.currentTime - currentTimeSec) > 0.1) {
+        audio.currentTime = Math.min(currentTimeSec, session.durationSec);
+      }
+      audio.play().catch(() => { });
+    } else {
+      audio.pause();
+      if (Math.abs(audio.currentTime - currentTimeSec) > 0.05) {
+        audio.currentTime = Math.min(currentTimeSec, session.durationSec);
+      }
+    }
+  }, [isPlaying, playbackSpeed, session.audioDataUrl, session.durationSec]);
+
+  useEffect(() => {
+    if (!isPlaying && audioRef.current && session.audioDataUrl) {
+      audioRef.current.currentTime = Math.min(currentTimeSec, session.durationSec);
+    }
+  }, [currentTimeSec, isPlaying, session.audioDataUrl, session.durationSec]);
+
+  useEffect(() => {
     if (!isPlaying) return;
+    if (session.audioDataUrl && !synthCueEnabled) return;
     if (activeKey.frame !== lastSoundFrameRef.current) {
       lastSoundFrameRef.current = activeKey.frame;
       soundSynth.playVisemeFormant(activeKey.viseme, 0.14);
     }
-  }, [isPlaying, activeKey.frame, activeKey.viseme]);
+  }, [isPlaying, activeKey.frame, activeKey.viseme, session.audioDataUrl, synthCueEnabled]);
 
   const toggleMirrorCamera = async () => {
     if (mirrorCameraActive) {
@@ -293,6 +330,20 @@ export const LipSyncPlayerWorkspace: React.FC<LipSyncPlayerWorkspaceProps> = ({
       ...prev,
       [activeKey.viseme]: url,
     }));
+  };
+
+  const togglePlayback = () => {
+    if (!isPlaying) {
+      const maxEnd = loopEnabled ? loopEndSec : session.durationSec;
+      if (currentTimeSec >= maxEnd - 0.02) {
+        const start = loopEnabled ? loopStartSec : 0;
+        setCurrentTimeSec(start);
+        if (audioRef.current) {
+          audioRef.current.currentTime = start;
+        }
+      }
+    }
+    setIsPlaying((p) => !p);
   };
 
   const cycleSpeed = () => {
@@ -524,7 +575,7 @@ export const LipSyncPlayerWorkspace: React.FC<LipSyncPlayerWorkspaceProps> = ({
 
               <button
                 type="button"
-                onClick={() => setIsPlaying((p) => !p)}
+                onClick={togglePlayback}
                 aria-label={isPlaying ? 'Pause Playback' : 'Play Lip Sync'}
                 className="min-h-[48px] px-6 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-colors"
               >
@@ -564,8 +615,32 @@ export const LipSyncPlayerWorkspace: React.FC<LipSyncPlayerWorkspaceProps> = ({
                 <Repeat className="w-4 h-4" />
                 <span>Loop</span>
               </button>
+
+              {session.audioDataUrl && (
+                <button
+                  type="button"
+                  onClick={() => setSynthCueEnabled((s) => !s)}
+                  title="Toggle synthesized viseme tone cues alongside recorded voice"
+                  className={`min-h-[48px] px-3.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors ${synthCueEnabled
+                    ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                    : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                >
+                  {synthCueEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+                  <span>Synth Cue</span>
+                </button>
+              )}
             </div>
           </div>
+
+          {session.audioDataUrl && (
+            <audio
+              ref={audioRef}
+              src={session.audioDataUrl}
+              preload="auto"
+              className="hidden"
+            />
+          )}
         </div>
 
         <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 flex flex-col justify-between space-y-5">
